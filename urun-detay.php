@@ -1,91 +1,69 @@
 <?php
-session_start();
-include 'urunler.php';
+require_once 'db.php';
+require_once 'header.php';
 
-// 1. URL'den ID'yi yakalıyoruz
-$urunID = isset($_GET['id']) ? $_GET['id'] : 0;
+// 1. URL'den gelen ID'yi al
+$id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 
-// 2. Tüm havuzda bu ID'li ürünü buluyoruz
-$tumUrunler = array_merge($indirimliUrunler, $cokSatanlar, $kategoriUrunleri);
-$secilenUrun = null;
+// 2. Ürünü veritabanından çek (Kategori adıyla birlikte)
+$stmt = $pdo->prepare("
+    SELECT p.*, c.Name as KategoriAdi 
+    FROM Products p 
+    LEFT JOIN Categories c ON p.CategoryId = c.Id 
+    WHERE p.Id = ? AND p.IsActive = 1
+");
+$stmt->execute([$id]);
+$urun = $stmt->fetch(PDO::FETCH_ASSOC);
 
-foreach ($tumUrunler as $u) {
-    if ($u['id'] == $urunID) {
-        $secilenUrun = $u;
-        break;
-    }
+// Ürün bulunamadıysa ana sayfaya gönder
+if (!$urun) {
+    echo "<div class='container'><p style='padding:50px; text-align:center;'>Ürün bulunamadı veya satışta değil.</p></div>";
+    require_once 'footer.php';
+    exit;
 }
 
-// Ürün bulunamazsa ana sayfaya gönder
-if (!$secilenUrun) { header("Location: index.php"); exit; }
+// Hataları önlemek için veritabanı sütun isimlerini değişkenlere atayalım
+// Senin tablona göre: Description, ImageUrl, Price vb.
+$urunAdi   = $urun['Name'];
+$aciklama  = $urun['Description'] ?? 'Bu ürün için bir açıklama girilmemiş.';
+$fiyat     = $urun['Price'];
+$resim     = $urun['ImageUrl'] ?? 'uploads/default.png';
+$kategori  = $urun['KategoriAdi'];
 ?>
 
-<!DOCTYPE html>
-<html lang="tr">
-<head>
-    <meta charset="UTF-8">
-    <title><?php echo $secilenUrun['baslik']; ?> - NalburDükkan</title>
-    <link rel="stylesheet" href="style.css">
-</head>
-<body>
-    <?php include 'header.php'; ?>
-
-    <main class="container product-detail-wrapper" style="display: flex; gap: 50px; margin-top: 50px; background: white; padding: 30px; border-radius: 15px;">
-        <div class="detail-left" style="flex: 1;">
-            <img src="<?php echo $secilenUrun['resim']; ?>" style="width: 100%; border-radius: 10px;">
-        </div>
+<div class="container" style="margin-top: 50px; margin-bottom: 50px;">
+    <div style="display: flex; gap: 40px; flex-wrap: wrap; background: #fff; padding: 30px; border-radius: 15px; box-shadow: 0 5px 25px rgba(0,0,0,0.05);">
         
-        <div class="detail-right" style="flex: 1;">
-            <h1 style="color: #333;"><?php echo $secilenUrun['baslik']; ?></h1>
-            <p style="color: #ff6600; font-size: 32px; font-weight: bold; margin: 20px 0;">
-                <?php echo number_format($secilenUrun['fiyat'], 2); ?> TL
-            </p>
-            <div style="background: #f9f9f9; padding: 20px; border-radius: 10px; margin-bottom: 20px;">
-                <h4 style="margin-bottom: 10px;">Ürün Açıklaması</h4>
-                <p style="line-height: 1.6; color: #666;"><?php echo $secilenUrun['aciklama']; ?></p>
+        <div style="flex: 1; min-width: 300px;">
+            <img src="<?= htmlspecialchars($resim) ?>" alt="<?= htmlspecialchars($urunAdi) ?>" style="width: 100%; border-radius: 10px; object-fit: cover;">
+        </div>
+
+        <div style="flex: 1; min-width: 300px;">
+            <span style="color: #ff6600; font-weight: 700; text-transform: uppercase; font-size: 14px;"><?= htmlspecialchars($kategori) ?></span>
+            <h1 style="font-size: 32px; color: #1e2a3a; margin: 10px 0;"><?= htmlspecialchars($urunAdi) ?></h1>
+            
+            <div style="font-size: 28px; color: #ff6600; font-weight: 800; margin-bottom: 20px;">
+                <?= number_format($fiyat, 2, ',', '.') ?> TL
             </div>
 
-            <!-- urun-detay.php içinde açıklama kısmının hemen altına -->
-<div class="product-specs-container" style="margin-top: 20px;">
-    <h4 style="margin-bottom: 15px;">Teknik Özellikler</h4>
-    <div style="display: flex; flex-wrap: wrap; gap: 10px;">
-        <?php 
-        // Eğer ürünün özellikleri tanımlıysa döngüye gir
-        if (!empty($secilenUrun['ozellikler'])): 
-            foreach ($secilenUrun['ozellikler'] as $ozellik): 
-        ?>
-          <div class="spec-box" style="
-    background: #fff5f0; 
-    border: 1.5px solid #ff6600; 
-    padding: 10px 18px; 
-    border-radius: 8px; 
-    font-size: 14px; 
-    color: #222; 
-    font-weight: 600; 
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    box-shadow: 0 2px 5px rgba(255, 102, 0, 0.1); 
-">
-    <i class="fa-solid fa-square-check" style="color: #ff6600; font-size: 14px;"></i>
-    <?php echo $ozellik; ?>
-</div>
-        <?php 
-            endforeach; 
-        else:
-            echo "<p style='font-size: 13px; color: #999;'>Bu ürün için teknik özellik belirtilmemiştir.</p>";
-        endif; 
-        ?>
+            <div style="background: #f8f9fa; padding: 20px; border-radius: 10px; border-left: 5px solid #ff6600; margin-bottom: 25px;">
+                <h4 style="margin-top: 0; margin-bottom: 10px; color: #1e2a3a;">Ürün Açıklaması</h4>
+                <p style="color: #5a7a99; line-height: 1.6; margin: 0;">
+                    <?= nl2br(htmlspecialchars($aciklama)) ?>
+                </p>
+            </div>
+
+            <form action="sepet_islem.php" method="POST">
+                <input type="hidden" name="urun_id" value="<?= $urun['Id'] ?>">
+                <div style="display: flex; gap: 15px; align-items: center;">
+                    <input type="number" name="adet" value="1" min="1" style="width: 70px; padding: 12px; border: 1px solid #ddd; border-radius: 8px; text-align: center;">
+                    <button type="submit" class="btn-primary" style="flex: 1; padding: 15px; border: none; border-radius: 8px; background: #ff6600; color: #fff; font-weight: 700; cursor: pointer; transition: 0.3s;">
+                        <i class="fa-solid fa-cart-plus"></i> SEPETE EKLE
+                    </button>
+                </div>
+            </form>
+        </div>
     </div>
 </div>
 
-            <form action="sepet.php" method="POST">
-                <input type="hidden" name="urun_id" value="<?php echo $secilenUrun['id']; ?>">
-                <button type="submit" style="background: #ff6600; color: white; border: none; padding: 15px 40px; border-radius: 5px; cursor: pointer; font-size: 18px; margin-top: 30px;">
-                    Sepete Ekle
-                </button>
-            </form>
-        </div>
-    </main>
-</body>
-</html>
+<?php require_once 'footer.php'; ?>

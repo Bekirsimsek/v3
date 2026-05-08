@@ -89,7 +89,7 @@
 
     <div class="user">
         <div class="profile">
-            <img src="fotolar/varsayilan-profil.png" alt="Profil Resmi">
+            <img src="varsayilan-profil.png" alt="Profil Resmi">
         </div>
         <div class="name">
             <span class="title">HESABIM <br></span>

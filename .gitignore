@@ -1,0 +1,14 @@
+# Veritabanı bağlantı şifrelerini içeren dosya
+db.php
+
+# Yüklenen ürün resimleri (Sunucu şişmesin)
+uploads/
+admin/uploads/
+
+# IDE Ayarları
+.vscode/
+.idea/
+
+# Sistem dosyaları
+.DS_Store
+Thumbs.db

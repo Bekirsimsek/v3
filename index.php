@@ -1,12 +1,31 @@
 <?php
 session_start();
-// Hata ayıklama modunu açık tutuyoruz (Pazar günkü teslime kadar faydalı olur)
+// Hata ayıklama modunu açık tutuyoruz
 ini_set('display_errors', 1);
 ini_set('display_startup_errors', 1);
 error_reporting(E_ALL);
 
-include 'urunler.php';
-include 'header.php'; // Header içeriği buradan çekiliyor
+// Eski urunler.php yerine artık doğrudan veritabanına bağlanıyoruz
+require_once 'db.php'; 
+require_once 'header.php';
+
+// 1. İNDİRİMLİ ÜRÜNLER (Veritabanından son eklenen 4 ürünü çekiyoruz)
+$indirimliUrunler = $pdo->query("
+    SELECT Id, Name, Price, ImageUrl 
+    FROM Products 
+    WHERE IsActive = 1 
+    ORDER BY Id DESC 
+    LIMIT 4
+")->fetchAll(PDO::FETCH_ASSOC);
+
+// 2. ÇOK SATANLAR (Veritabanından rastgele 4 ürün çekiyoruz)
+$cokSatanlar = $pdo->query("
+    SELECT Id, Name, Price, ImageUrl 
+    FROM Products 
+    WHERE IsActive = 1 
+    ORDER BY RAND() 
+    LIMIT 4
+")->fetchAll(PDO::FETCH_ASSOC);
 ?>
 
 <!DOCTYPE html>
@@ -21,9 +40,6 @@ include 'header.php'; // Header içeriği buradan çekiliyor
 </head>
 <body>
 
-    <!-- Üst Bar, Header ve Navigasyon Manuel Olarak Buradan Silindi; Çünkü header.php İçinde Mevcut -->
-
-    <!-- SLIDER ALANI -->
     <div class="container"> 
         <div class="hero-slider-container">
             <div class="slider-wrapper">
@@ -43,20 +59,20 @@ include 'header.php'; // Header içeriği buradan çekiliyor
         <div class="product-grid">
             <?php foreach($indirimliUrunler as $urun): ?>
             <div class="product-card">
-                <div class="badge"><?php echo $urun['etiket']; ?></div>
+                <div class="badge">İndirimli Ürün</div>
                 <button class="fav-btn"><i class="fa-regular fa-heart"></i></button>
-                <div class="card-image"><img src="<?php echo $urun['resim']; ?>" alt="Ürün"></div>
+                <div class="card-image"><img src="<?php echo htmlspecialchars($urun['ImageUrl'] ?? 'uploads/default.png'); ?>" alt="Ürün"></div>
                 <div class="card-details">
-                    <span class="cargo-badge"><?php echo $urun['kargo']; ?></span>
-                    <h3 class="product-title"><?php echo $urun['baslik']; ?></h3>
+                    <span class="cargo-badge">Ücretsiz Kargo</span>
+                    <h3 class="product-title"><?php echo htmlspecialchars($urun['Name']); ?></h3>
                     
                     <div class="price-container">
-                        <span class="old-price"><?php echo $urun['eski_fiyat']; ?> TL</span>
-                        <span class="new-price"><?php echo $urun['fiyat']; ?> TL</span>
+                        <span class="old-price"><?php echo number_format($urun['Price'] * 1.15, 2, ',', '.'); ?> TL</span>
+                        <span class="new-price"><?php echo number_format($urun['Price'], 2, ',', '.'); ?> TL</span>
                     </div>
 
-                    <form action="sepet.php" method="POST">
-                        <input type="hidden" name="urun_id" value="<?php echo $urun['id']; ?>">
+                    <form action="sepet_islem.php" method="POST">
+                        <input type="hidden" name="urun_id" value="<?php echo $urun['Id']; ?>">
                         <input type="hidden" name="islem" value="ekle">
                         <button type="submit" class="add-to-cart-btn">Sepete Ekle</button>
                     </form>
@@ -71,16 +87,21 @@ include 'header.php'; // Header içeriği buradan çekiliyor
         <div class="product-grid">
             <?php foreach($cokSatanlar as $urun): ?>
             <div class="product-card">
-                <div class="badge" style="background-color: <?php echo isset($urun['renk']) ? $urun['renk'] : '#333'; ?>;"><?php echo $urun['etiket']; ?></div>
+                <div class="badge" style="background-color: #28a745;">Çok Satan</div>
                 <button class="fav-btn"><i class="fa-regular fa-heart"></i></button>
-                <div class="card-image"><img src="<?php echo $urun['resim']; ?>" alt="Ürün"></div>
+                <div class="card-image"><img src="<?php echo htmlspecialchars($urun['ImageUrl'] ?? 'uploads/default.png'); ?>" alt="Ürün"></div>
                 <div class="card-details">
-                    <span class="cargo-badge">Ücretsiz Kargo</span>
-                    <h3 class="product-title"><?php echo $urun['baslik']; ?></h3>
-                    <div class="price-container"><span class="price"><?php echo $urun['fiyat']; ?> TL</span></div>
-                    <form action="sepet.php" method="POST">
-                        <input type="hidden" name="urun_id" value="<?php echo $urun['id']; ?>">
+                    <span class="cargo-badge">Aynı Gün Kargo</span>
+                    <h3 class="product-title"><?php echo htmlspecialchars($urun['Name']); ?></h3>
+                    
+                    <div class="price-container">
+                        <span class="price" style="color:#28a745; font-weight:bold; font-size:18px;"><?php echo number_format($urun['Price'], 2, ',', '.'); ?> TL</span>
+                    </div>
+                    
+                    <form action="sepet_islem.php" method="POST">
                         <input type="hidden" name="islem" value="ekle">
+                        <input type="hidden" name="urun_id" value="<?php echo $urun['Id']; ?>">
+                        <input type="number" name="adet" value="1" min="1" style="width: 50px;">
                         <button type="submit" class="add-to-cart-btn">Sepete Ekle</button>
                     </form>
                 </div>
@@ -90,7 +111,6 @@ include 'header.php'; // Header içeriği buradan çekiliyor
     </section>
 
     <script>
-        // Slider JS kodların aynen kalıyor...
         const wrapper = document.querySelector('.slider-wrapper');
         const dots = document.querySelectorAll('.dot');
         let slideIndex = 0;
