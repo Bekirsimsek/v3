@@ -1,161 +1,129 @@
 <?php
+ob_start();
 session_start();
 require_once 'db.php';
 
-// 1. Sepet boşsa ana sayfaya veya sepete geri gönder
-if (empty($_SESSION['sepet'])) {
-    header("Location: index.php");
+// 1. GİRİŞ VE SEPET KONTROLÜ
+if (empty($_SESSION['sepet']) || !isset($_SESSION['user_id'])) {
+    header("Location: login.php");
     exit();
 }
 
-$mesaj = '';
-$mesajTur = '';
-$siparis_basarili = false;
+$user_id = $_SESSION['user_id'];
+$kargoUcreti = 29.90;
 
-// 2. Sepetteki ürünlerin verilerini ve genel toplamı hesapla
-$urun_idleri = array_keys($_SESSION['sepet']);
-$yer_tutucular = implode(',', array_fill(0, count($urun_idleri), '?'));
-$stmt = $pdo->prepare("INSERT INTO Orders (UserId, TotalPrice, Channel, Status) VALUES (?, ?, 'online', 'pending')");
-$stmt->execute([$kullanici_id, $genelToplam]);
-$sepetUrunleri = $stmt->fetchAll(PDO::FETCH_ASSOC);
+// 2. VERİLERİ ÇEK VE HESAPLA (Sipariş Özeti İçin)
+$ids = array_keys($_SESSION['sepet']);
+$placeholders = implode(',', array_fill(0, count($ids), '?'));
+$stmt = $pdo->prepare("SELECT Id, Name, Price FROM Products WHERE Id IN ($placeholders)");
+$stmt->execute($ids);
+$urunler = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-$genelToplam = 0;
-foreach ($sepetUrunleri as $urun) {
-    $genelToplam += $urun['Price'] * $_SESSION['sepet'][$urun['Id']];
+$sepetToplam = 0;
+foreach($urunler as $u) { 
+    $sepetToplam += $u['Price'] * $_SESSION['sepet'][$u['Id']]; 
 }
+$genelToplam = $sepetToplam + $kargoUcreti;
 
-// 3. Form Gönderildiğinde (Siparişi Tamamlama İşlemi)
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['islem']) && $_POST['islem'] === 'siparis_ver') {
-    
-    // Müşteri girişi yapılmışsa ID'sini al, yoksa misafir kullanıcı (Örn: 1) olarak ata
-    $kullanici_id = isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : 1; 
+// 3. ADRESLERİ ÇEK
+$stmtAddr = $pdo->prepare("SELECT * FROM Addresses WHERE UserId = ? AND IsDefault = 1");
+$stmtAddr->execute([$user_id]);
+$varsayilanAdres = $stmtAddr->fetch(PDO::FETCH_ASSOC);
 
-    try {
-        // İşlemi garantiye almak için Transaction başlatıyoruz
-        $pdo->beginTransaction();
+$stmtAlt = $pdo->prepare("SELECT * FROM Addresses WHERE UserId = ? AND IsDefault = 0");
+$stmtAlt->execute([$user_id]);
+$digerAdresler = $stmtAlt->fetchAll(PDO::FETCH_ASSOC);
 
-        // A. Ana Siparişi Oluştur (Orders tablosu)
-        // Not: Şimdilik Adres ID'sini boş (NULL) geçiyoruz.
-        $stmtOrder = $pdo->prepare("INSERT INTO Orders (UserId, TotalPrice, Status) VALUES (?, ?, 'pending')");
-        $stmtOrder->execute([$kullanici_id, $genelToplam]);
-        $yeni_siparis_id = $pdo->lastInsertId();
+// 4. SİPARİŞİ KAYDET (POST GELDİYSE)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['tamamla'])) {
+    $adres_id = isset($_POST['adres_id']) ? (int)$_POST['adres_id'] : 0;
+    $odeme_yontemi = $_POST['odeme_yontemi'] ?? 'cash';
 
-        // B. Sipariş Kalemlerini Ekle (OrderDetails tablosu)
-        $stmtDetail = $pdo->prepare("INSERT INTO OrderDetails (OrderId, ProductId, Quantity, UnitPrice, SubTotal) VALUES (?, ?, ?, ?, ?)");
-        
-        foreach ($sepetUrunleri as $urun) {
-            $adet = $_SESSION['sepet'][$urun['Id']];
-            $alt_toplam = $urun['Price'] * $adet;
-            
-            $stmtDetail->execute([
-                $yeni_siparis_id, 
-                $urun['Id'], 
-                $adet, 
-                $urun['Price'], 
-                $alt_toplam
-            ]);
+    if($adres_id > 0) {
+        try {
+            $pdo->beginTransaction();
+            // Orders Kaydı
+            $stmtOrder = $pdo->prepare("INSERT INTO Orders (UserId, TotalPrice, Channel, Status, ShippingAddressId) VALUES (?, ?, 'online', 'pending', ?)");
+            $stmtOrder->execute([$user_id, $genelToplam, $adres_id]);
+            $order_id = $pdo->lastInsertId();
+
+            // Details Kaydı
+            $stmtDetail = $pdo->prepare("INSERT INTO OrderDetails (OrderId, ProductId, Quantity, UnitPrice, SubTotal) VALUES (?, ?, ?, ?, ?)");
+            foreach($urunler as $u) {
+                $adet = $_SESSION['sepet'][$u['Id']];
+                $stmtDetail->execute([$order_id, $u['Id'], $adet, $u['Price'], ($u['Price'] * $adet)]);
+            }
+
+            $pdo->commit();
+            unset($_SESSION['sepet']); // Sepeti Temizle
+            header("Location: siparis_basarili.php?no=" . $order_id);
+            exit();
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            $mesaj = "Hata: " . $e->getMessage();
         }
-
-        // C. Veritabanı kayıtlarını onayla ve sepeti boşalt
-        $pdo->commit();
-        unset($_SESSION['sepet']);
-        
-        $siparis_basarili = true;
-        $siparis_no = "#ORD-" . str_pad($yeni_siparis_id, 5, '0', STR_PAD_LEFT);
-        
-    } catch (Exception $e) {
-        $pdo->rollBack();
-        $mesaj = "Siparişiniz oluşturulurken bir hata meydana geldi: " . $e->getMessage();
-        $mesajTur = "alert-danger";
+    } else {
+        $mesaj = "Lütfen bir teslimat adresi seçin.";
     }
 }
 
 require_once 'header.php';
 ?>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<div class="container" style="padding: 50px 0; min-height: 70vh;">
+    <h2 style="color: #1e2a3a; margin-bottom: 30px;"><i class="fa-solid fa-credit-card" style="color: #ff6600;"></i> Ödeme ve Teslimat</h2>
 
-<div class="container" style="margin-top: 50px; margin-bottom: 50px; min-height: 50vh;">
-    
-    <?php if ($siparis_basarili): ?>
-        <div style="background: white; padding: 50px; border-radius: 10px; text-align: center; box-shadow: 0 5px 25px rgba(0,0,0,0.05);">
-            <i class="fa-solid fa-circle-check" style="font-size: 80px; color: #28a745; margin-bottom: 20px;"></i>
-            <h1 style="color: #1e2a3a; margin-bottom: 10px;">Siparişiniz Alındı!</h1>
-            <p style="font-size: 18px; color: #5a7a99; margin-bottom: 30px;">
-                Teşekkür ederiz. Siparişiniz başarıyla sistemimize ulaştı ve hazırlanma sürecine girdi.
-            </p>
-            <div style="display: inline-block; background: #f8f9fa; padding: 15px 30px; border-radius: 8px; border: 1px dashed #ccc; font-size: 20px; font-weight: bold; color: #ff6600; margin-bottom: 30px;">
-                Sipariş Numaranız: <?= $siparis_no ?>
-            </div>
-            <br>
-            <a href="index.php" style="background: #ff6600; color: white; padding: 12px 30px; border-radius: 5px; text-decoration: none; font-weight: bold;">
-                <i class="fa-solid fa-house"></i> Ana Sayfaya Dön
-            </a>
-        </div>
-
-    <?php else: ?>
-        <div style="display: flex; gap: 30px; flex-wrap: wrap;">
-            
-            <div style="flex: 2; min-width: 300px; background: white; padding: 30px; border-radius: 10px; box-shadow: 0 5px 15px rgba(0,0,0,0.05);">
-                <h2 style="color: #1e2a3a; margin-top: 0; border-bottom: 2px solid #eee; padding-bottom: 10px;">
-                    <i class="fa-solid fa-truck-fast" style="color: #ff6600;"></i> Teslimat Bilgileri
-                </h2>
-                
-                <?php if ($mesaj): ?>
-                    <div style="background: #f8d7da; color: #721c24; padding: 15px; border-radius: 5px; margin-bottom: 20px;">
-                        <?= $mesaj ?>
-                    </div>
-                <?php endif; ?>
-
-                <form method="POST" id="odemeFormu">
-                    <input type="hidden" name="islem" value="siparis_ver">
-                    
-                    <p style="color: #8899aa; font-size: 14px; margin-bottom: 20px;">
-                        <i class="fa-solid fa-circle-info"></i> Bu bir okul projesi olduğu için adres ve kredi kartı aşamaları simüle edilmektedir. Siparişi onayladığınızda doğrudan sisteme düşecektir.
-                    </p>
-                    
-                    <div style="margin-bottom: 20px;">
-                        <label style="display: block; font-weight: bold; margin-bottom: 5px; color: #1e2a3a;">Teslimat Adresi Notu (Opsiyonel)</label>
-                        <textarea name="adres_notu" rows="4" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px;" placeholder="Örn: Kapıyı çalmayın, zile basmayın..."></textarea>
-                    </div>
-
-                    <div style="margin-bottom: 20px;">
-                        <label style="display: block; font-weight: bold; margin-bottom: 5px; color: #1e2a3a;">Ödeme Yöntemi</label>
-                        <select style="width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 5px; background: #f8f9fa;">
-                            <option>Kapıda Nakit Ödeme</option>
-                            <option>Kapıda Kredi Kartı ile Ödeme</option>
-                            <option>Havale / EFT (Test)</option>
-                        </select>
-                    </div>
-                </form>
-            </div>
-
-            <div style="flex: 1; min-width: 300px; background: #f8f9fa; padding: 30px; border-radius: 10px; border: 1px solid #ddd; align-self: flex-start;">
-                <h3 style="margin-top: 0; color: #1e2a3a; border-bottom: 2px solid #ccc; padding-bottom: 10px;">Sipariş Özeti</h3>
-                
-                <div style="margin-bottom: 20px; max-height: 250px; overflow-y: auto;">
-                    <?php foreach ($sepetUrunleri as $urun): ?>
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 10px; font-size: 14px; color: #5a7a99;">
-                            <span><?= $_SESSION['sepet'][$urun['Id']] ?>x <?= htmlspecialchars($urun['Name']) ?></span>
-                            <span style="font-weight: bold; color: #1e2a3a; white-space: nowrap;">
-                                <?= number_format($urun['Price'] * $_SESSION['sepet'][$urun['Id']], 2, ',', '.') ?> TL
-                            </span>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-                
-                <hr style="border: 0; border-top: 1px solid #ccc; margin: 20px 0;">
-                
-                <div style="display: flex; justify-content: space-between; font-size: 18px;">
-                    <span style="font-weight: bold; color: #1e2a3a;">Ödenecek Tutar:</span>
-                    <span style="font-weight: 800; color: #ff6600; font-size: 24px;"><?= number_format($genelToplam, 2, ',', '.') ?> TL</span>
-                </div>
-
-                <button type="submit" form="odemeFormu" style="width: 100%; background: #28a745; color: white; padding: 15px; border: none; border-radius: 5px; font-size: 18px; font-weight: bold; cursor: pointer; margin-top: 25px; transition: 0.3s;">
-                    <i class="fa-solid fa-check"></i> Siparişi Onayla
-                </button>
-            </div>
-
-        </div>
+    <?php if(isset($mesaj)): ?>
+        <div style="background:#f8d7da; color:#721c24; padding:15px; border-radius:8px; margin-bottom:20px;"><?= $mesaj ?></div>
     <?php endif; ?>
-</div>
 
-<?php require_once 'footer.php'; ?>
+    <form method="POST">
+        <div style="display: flex; gap: 30px;">
+            <div style="flex: 2;">
+                <div style="background:white; padding:25px; border-radius:10px; box-shadow:0 5px 15px rgba(0,0,0,0.05); margin-bottom:25px;">
+                    <h4><i class="fa-solid fa-location-dot" style="color:#ff6600;"></i> 1. Teslimat Adresi</h4>
+                    <div style="border:1px solid #eee; border-radius:8px; margin-top:15px; overflow:hidden;">
+                        <?php if($varsayilanAdres): ?>
+                            <label style="display:flex; padding:15px; background:#fff8f5; border-bottom:1px solid #eee; cursor:pointer; gap:15px;">
+                                <input type="radio" name="adres_id" value="<?= $varsayilanAdres['Id'] ?>" checked required>
+                                <div><strong><?= htmlspecialchars($varsayilanAdres['Name']) ?></strong> (Varsayılan)<br><small><?= htmlspecialchars($varsayilanAdres['Street']) ?> / <?= htmlspecialchars($varsayilanAdres['City']) ?></small></div>
+                            </label>
+                        <?php endif; ?>
+                        <?php foreach($digerAdresler as $adr): ?>
+                            <label style="display:flex; padding:15px; border-bottom:1px solid #eee; cursor:pointer; gap:15px;">
+                                <input type="radio" name="adres_id" value="<?= $adr['Id'] ?>">
+                                <div><strong><?= htmlspecialchars($adr['Name']) ?></strong><br><small><?= htmlspecialchars($adr['Street']) ?> / <?= htmlspecialchars($adr['City']) ?></small></div>
+                            </label>
+                        <?php endforeach; ?>
+                        <?php if(!$varsayilanAdres && empty($digerAdresler)): ?>
+                            <p style="padding:20px;">Adres bulunamadı. <a href="adres.php">Ekle</a></p>
+                        <?php endif; ?>
+                    </div>
+                </div>
+                <div style="background:white; padding:25px; border-radius:10px; box-shadow:0 5px 15px rgba(0,0,0,0.05);">
+                    <h4><i class="fa-solid fa-truck" style="color:#ff6600;"></i> 2. Ödeme Yöntemi</h4>
+                    <div style="display:flex; gap:20px; margin-top:15px;">
+                        <label style="flex:1; border:2px solid #ff6600; padding:15px; border-radius:8px; text-align:center; background:#fff8f5; cursor:pointer;">
+                            <input type="radio" name="odeme_yontemi" value="cash" checked> <br><strong>Kapıda Nakit</strong>
+                        </label>
+                        <label style="flex:1; border:2px solid #eee; padding:15px; border-radius:8px; text-align:center; cursor:pointer;">
+                            <input type="radio" name="odeme_yontemi" value="card"> <br><strong>Kredi Kartı</strong>
+                        </label>
+                    </div>
+                </div>
+            </div>
+            <div style="flex: 1;">
+                <div style="background:white; padding:25px; border-radius:10px; box-shadow:0 5px 15px rgba(0,0,0,0.1); position:sticky; top:20px;">
+                    <h4>Sipariş Özeti</h4>
+                    <div style="display:flex; justify-content:space-between; margin-top:20px;"><span>Ara Toplam:</span><span><?= number_format($sepetToplam, 2) ?> TL</span></div>
+                    <div style="display:flex; justify-content:space-between; margin-top:10px;"><span>Kargo:</span><span><?= number_format($kargoUcreti, 2) ?> TL</span></div>
+                    <hr>
+                    <div style="display:flex; justify-content:space-between; font-size:20px; font-weight:bold; color:#ff6600;"><span>Toplam:</span><span><?= number_format($genelTotal = $sepetToplam + $kargoUcreti, 2) ?> TL</span></div>
+                    <button type="submit" name="tamamla" style="width:100%; background:#28a745; color:white; border:none; padding:15px; border-radius:8px; font-weight:bold; margin-top:20px; cursor:pointer;">Siparişi Tamamla</button>
+                </div>
+            </div>
+        </div>
+    </form>
+</div>
+<?php include 'footer.php'; ob_end_flush(); ?>
