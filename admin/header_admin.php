@@ -477,6 +477,12 @@ $aktif_sayfa = basename($_SERVER['PHP_SELF']);
             <span>Kullanıcılar</span>
             <span class="admin-tag">Admin</span>
         </a>
+
+               <a href="pos.php"
+                    class="menu-item <?= $aktif_sayfa === 'pos.php' ? 'aktif' : '' ?>">
+                    <i class="fa-solid fa-cash-register"></i>
+                    <span>Mağaza İçi Satış</span>
+                 </a>
         <?php endif; ?>
 
     </nav>

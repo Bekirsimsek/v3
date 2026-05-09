@@ -1,12 +1,18 @@
 <?php
+ob_start();
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 require_once '../db.php';
 
 // --- DURUM DEĞİŞTİRME (HIZLI İŞLEM) ---
-// Yönlendirme olduğu için HTML yüklenmeden önce çalışmalı
 if (isset($_GET['durum_degistir']) && isset($_GET['id'])) {
     $id = (int)$_GET['id'];
     $yeni_durum = (int)$_GET['durum_degistir'];
-    $pdo->prepare("UPDATE Products SET IsActive = ? WHERE Id = ?")->execute([$yeni_durum, $id]);
+    $pdo->prepare("UPDATE products SET IsActive = ? WHERE Id = ?")->execute([$yeni_durum, $id]);
+    
+    $_SESSION['flash_mesaj'] = "Ürün durumu güncellendi!";
+    $_SESSION['flash_tur'] = "alert-success";
     header("Location: urunler.php");
     exit();
 }
@@ -15,6 +21,13 @@ require_once 'header_admin.php';
 
 $mesaj = '';
 $mesajTur = '';
+
+// Yönlendirmeden (urun_duzenle.php veya durum değiştirme) gelen flash mesajları yakala
+if (isset($_SESSION['flash_mesaj'])) {
+    $mesaj = $_SESSION['flash_mesaj'];
+    $mesajTur = $_SESSION['flash_tur'];
+    unset($_SESSION['flash_mesaj'], $_SESSION['flash_tur']);
+}
 
 // --- ÜRÜN EKLEME (ÜRÜN + STOK) ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['islem']) && $_POST['islem'] === 'ekle') {
@@ -45,21 +58,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['islem']) && $_POST['i
     }
 
     try {
-        // İki tabloya birden kayıt yapacağımız için işlemi kilitliyoruz (Transaction)
         $pdo->beginTransaction();
         
-        // 1. Ürünü Products Tablosuna Ekle
-        $stmtProd = $pdo->prepare("INSERT INTO Products (CategoryId, Name, Description, ImageUrl, Price, Unit, SKU, IsActive) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+        $stmtProd = $pdo->prepare("INSERT INTO products (CategoryId, Name, Description, ImageUrl, Price, Unit, SKU, IsActive) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
         $stmtProd->execute([$kat_id, $ad, $aciklama, $resim_yolu, $fiyat, $birim, $sku, $aktif_mi]);
         
-        // Yeni eklenen ürünün ID'sini al
         $yeni_urun_id = $pdo->lastInsertId();
 
-        // 2. Stoğu Stocks Tablosuna Ekle
-        $stmtStock = $pdo->prepare("INSERT INTO Stocks (ProductId, Quantity, MinStock) VALUES (?, ?, ?)");
+        $stmtStock = $pdo->prepare("INSERT INTO stocks (ProductId, Quantity, MinStock) VALUES (?, ?, ?)");
         $stmtStock->execute([$yeni_urun_id, $stok_miktari, $min_stok]);
 
-        // Her şey başarılıysa onayla
         $pdo->commit();
         $mesaj = "Ürün ve stok bilgileri başarıyla kaydedildi!";
         $mesajTur = "alert-success";
@@ -70,7 +78,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['islem']) && $_POST['i
     }
 }
 
-$kategoriler = $pdo->query("SELECT Id, Name FROM Categories WHERE IsActive = 1 ORDER BY Name ASC")->fetchAll(PDO::FETCH_ASSOC);
+$kategoriler = $pdo->query("SELECT Id, Name FROM categories WHERE IsActive = 1 ORDER BY Name ASC")->fetchAll(PDO::FETCH_ASSOC);
 ?>
 
 <header class="topbar">
@@ -82,7 +90,9 @@ $kategoriler = $pdo->query("SELECT Id, Name FROM Categories WHERE IsActive = 1 O
 
 <div class="page-content">
     <?php if ($mesaj): ?>
-        <div class="alert <?= $mesajTur ?>"><?= $mesaj ?></div>
+        <div class="alert <?= $mesajTur ?> alert-success" style="padding: 15px; border-radius: 5px; margin-bottom: 20px; background: #d4edda; color: #155724; border: 1px solid #c3e6cb;">
+            <i class="fa-solid fa-circle-check"></i> <?= $mesaj ?>
+        </div>
     <?php endif; ?>
 
     <div class="card">
@@ -157,12 +167,11 @@ $kategoriler = $pdo->query("SELECT Id, Name FROM Categories WHERE IsActive = 1 O
             </thead>
             <tbody>
                 <?php
-                // Ürünleri, Kategorileri ve Stokları birleştirerek çekiyoruz
                 $urunler = $pdo->query("
                     SELECT p.*, c.Name as CatName, s.Quantity, s.MinStock 
-                    FROM Products p 
-                    LEFT JOIN Categories c ON p.CategoryId = c.Id 
-                    LEFT JOIN Stocks s ON p.Id = s.ProductId 
+                    FROM products p 
+                    LEFT JOIN categories c ON p.CategoryId = c.Id 
+                    LEFT JOIN stocks s ON p.Id = s.ProductId 
                     ORDER BY p.Id DESC
                 ")->fetchAll(PDO::FETCH_ASSOC);
 
@@ -180,28 +189,32 @@ $kategoriler = $pdo->query("SELECT Id, Name FROM Categories WHERE IsActive = 1 O
                         $stok = $u['Quantity'] ?? 0;
                         $minStok = $u['MinStock'] ?? 0;
                         if ($stok <= 0) {
-                            echo '<span class="badge badge-danger">Tükendi (0)</span>';
+                            echo '<span class="badge badge-danger" style="background:#dc3545; color:white; padding:3px 8px; border-radius:3px; font-size:12px;">Tükendi (0)</span>';
                         } elseif ($stok <= $minStok) {
-                            echo '<span class="badge badge-warning">Kritik (' . $stok . ')</span>';
+                            echo '<span class="badge badge-warning" style="background:#ffc107; color:#212529; padding:3px 8px; border-radius:3px; font-size:12px;">Kritik (' . $stok . ')</span>';
                         } else {
-                            echo '<span class="badge badge-success">Yeterli (' . $stok . ')</span>';
+                            echo '<span class="badge badge-success" style="background:#28a745; color:white; padding:3px 8px; border-radius:3px; font-size:12px;">Yeterli (' . $stok . ')</span>';
                         }
                         ?>
                     </td>
                     <td><?= number_format($u['Price'], 2) ?> TL</td>
                     <td>
                         <?php if($u['IsActive']): ?>
-                            <span class="badge badge-success">Açık</span>
+                            <span class="badge badge-success" style="background:#28a745; color:white; padding:3px 8px; border-radius:3px; font-size:12px;">Açık</span>
                         <?php else: ?>
-                            <span class="badge badge-danger">Kapalı</span>
+                            <span class="badge badge-danger" style="background:#dc3545; color:white; padding:3px 8px; border-radius:3px; font-size:12px;">Kapalı</span>
                         <?php endif; ?>
                     </td>
                     <td>
                         <?php if($u['IsActive']): ?>
-                            <a href="?durum_degistir=0&id=<?= $u['Id'] ?>" class="btn btn-warning btn-sm" title="Satışa Kapat"><i class="fa-solid fa-eye-slash"></i></a>
+                            <a href="?durum_degistir=0&id=<?= $u['Id'] ?>" class="btn btn-warning btn-sm" style="background:#ffc107; color:#212529; padding:5px 10px; border-radius:4px; text-decoration:none;" title="Satışa Kapat"><i class="fa-solid fa-eye-slash"></i></a>
                         <?php else: ?>
-                            <a href="?durum_degistir=1&id=<?= $u['Id'] ?>" class="btn btn-success btn-sm" title="Satışa Aç"><i class="fa-solid fa-eye"></i></a>
+                            <a href="?durum_degistir=1&id=<?= $u['Id'] ?>" class="btn btn-success btn-sm" style="background:#28a745; color:white; padding:5px 10px; border-radius:4px; text-decoration:none;" title="Satışa Aç"><i class="fa-solid fa-eye"></i></a>
                         <?php endif; ?>
+                        
+                        <a href="urun_duzenle.php?id=<?= $u['Id'] ?>" class="btn btn-primary btn-sm" style="background: #007bff; color: white; padding: 5px 10px; border-radius: 4px; text-decoration: none;" title="Düzenle">
+                             <i class="fa-solid fa-pen"></i>
+                        </a>
                     </td>
                 </tr>
                 <?php endforeach; ?>
@@ -210,4 +223,4 @@ $kategoriler = $pdo->query("SELECT Id, Name FROM Categories WHERE IsActive = 1 O
     </div>
 </div>
 
-<?php require_once 'footer_admin.php'; ?>
+<?php require_once 'footer_admin.php'; ob_end_flush(); ?>

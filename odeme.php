@@ -34,7 +34,7 @@ $stmtAlt = $pdo->prepare("SELECT * FROM Addresses WHERE UserId = ? AND IsDefault
 $stmtAlt->execute([$user_id]);
 $digerAdresler = $stmtAlt->fetchAll(PDO::FETCH_ASSOC);
 
-// 4. SİPARİŞİ KAYDET (POST GELDİYSE)
+// 4. SİPARİŞİ KAYDET VE STOK DÜŞ (POST GELDİYSE)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['tamamla'])) {
     $adres_id = isset($_POST['adres_id']) ? (int)$_POST['adres_id'] : 0;
     $odeme_yontemi = $_POST['odeme_yontemi'] ?? 'cash';
@@ -42,16 +42,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['tamamla'])) {
     if($adres_id > 0) {
         try {
             $pdo->beginTransaction();
+            
             // Orders Kaydı
             $stmtOrder = $pdo->prepare("INSERT INTO Orders (UserId, TotalPrice, Channel, Status, ShippingAddressId) VALUES (?, ?, 'online', 'pending', ?)");
             $stmtOrder->execute([$user_id, $genelToplam, $adres_id]);
             $order_id = $pdo->lastInsertId();
 
-            // Details Kaydı
+            // Details Kaydı ve Stok Güncelleme Sorguları
             $stmtDetail = $pdo->prepare("INSERT INTO OrderDetails (OrderId, ProductId, Quantity, UnitPrice, SubTotal) VALUES (?, ?, ?, ?, ?)");
+            $stmtStock = $pdo->prepare("UPDATE Stocks SET Quantity = Quantity - ? WHERE ProductId = ?");
+
             foreach($urunler as $u) {
                 $adet = $_SESSION['sepet'][$u['Id']];
+                
+                // Sipariş detayını ekle
                 $stmtDetail->execute([$order_id, $u['Id'], $adet, $u['Price'], ($u['Price'] * $adet)]);
+                
+                // Stok miktarını düş
+                $stmtStock->execute([$adet, $u['Id']]);
             }
 
             $pdo->commit();

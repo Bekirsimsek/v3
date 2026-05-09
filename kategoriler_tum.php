@@ -1,60 +1,77 @@
 <?php
+session_start();
 require_once 'db.php';
 require_once 'header.php';
 
-// Tüm aktif kategorileri çek
-$stmt = $pdo->query("SELECT * FROM Categories WHERE IsActive = 1 ORDER BY ParentCategoryId ASC, Name ASC");
-$allCats = $stmt->fetchAll(PDO::FETCH_ASSOC);
+// Veritabanından tüm aktif kategorileri dinamik olarak çek
+$stmtCats = $pdo->query("SELECT Id, Name, ParentCategoryId FROM Categories WHERE IsActive = 1 ORDER BY Name ASC");
+$allCats = $stmtCats->fetchAll(PDO::FETCH_ASSOC);
 
-$anaKategoriler = [];
-$altKategoriler = [];
+$anaKats = [];
+$altKats = [];
 
+// Kategorileri Ana ve Alt olarak gruplandır
 foreach ($allCats as $cat) {
-    if (!$cat['ParentCategoryId']) {
-        $anaKategoriler[] = $cat;
+    if (empty($cat['ParentCategoryId'])) {
+        $anaKats[] = $cat; // Ana Kategori
     } else {
-        $altKategoriler[$cat['ParentCategoryId']][] = $cat;
+        $altKats[$cat['ParentCategoryId']][] = $cat; // Alt Kategori
     }
 }
 ?>
 <link rel="stylesheet" href="style.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-<div class="container" style="margin-top: 40px; margin-bottom: 60px;">
-    <h2 style="margin-bottom: 30px; border-bottom: 2px solid #ff6600; padding-bottom: 10px;">
-        <i class="fa-solid fa-layer-group"></i> Tüm Kategoriler
-    </h2>
-
-    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 25px;">
-        <?php foreach ($anaKategoriler as $ana): ?>
-            <div class="category-card" style="background: #fff; border: 1px solid #eee; border-radius: 12px; padding: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); transition: 0.3s;">
-                <h3 style="color: #1e2a3a; display: flex; align-items: center; gap: 10px; margin-bottom: 15px;">
-                    <i class="fa-solid fa-tags" style="color: #ff6600;"></i>
-                    <a href="kategori.php?id=<?= $ana['Id'] ?>" style="text-decoration: none; color: inherit;">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<div class="container" style="padding: 50px 0; min-height: 70vh;">
+    <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #eee; padding-bottom: 15px; margin-bottom: 30px;">
+        <h2 style="color: #1e2a3a; margin: 0;">
+            <i class="fa-solid fa-layer-group" style="color: #ff6600;"></i> Tüm Kategoriler
+        </h2>
+     <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #eee; padding-bottom: 15px; margin-bottom: 30px;">
+            <h2 style="color: #1e2a3a; margin: 0;">
+                <i class="fa-solid fa-layer-group" style="color: #ff6600;"></i> Tüm Kategoriler
+            </h2>
+            
+            <a href="urunler.php" style="background: #28a745; color: white; padding: 12px 25px; border-radius: 5px; text-decoration: none; font-weight: bold; box-shadow: 0 4px 6px rgba(40,167,69,0.2); transition: 0.3s;">
+                <i class="fa-solid fa-boxes-stacked"></i> Tüm Ürünleri Listele
+            </a>
+      </div>
+    </div>
+    
+    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 25px;">
+        
+        <?php foreach ($anaKats as $ana): ?>
+            <div style="background: white; border-radius: 10px; padding: 25px; box-shadow: 0 5px 15px rgba(0,0,0,0.05); border-top: 5px solid #ff6600; transition: transform 0.3s ease;">
+                
+                <h4 style="margin-top: 0; margin-bottom: 20px; font-size: 18px;">
+                    <a href="kategori.php?kat=<?= $ana['Id'] ?>" style="text-decoration: none; color: #1e2a3a; font-weight: 800;">
                         <?= htmlspecialchars($ana['Name']) ?>
                     </a>
-                </h3>
+                </h4>
                 
-                <ul style="list-style: none; padding: 0;">
-                    <?php if (isset($altKategoriler[$ana['Id']])): ?>
-                        <?php foreach ($altKategoriler[$ana['Id']] as $alt): ?>
-                            <li style="margin-bottom: 8px;">
-                                <a href="kategori.php?id=<?= $alt['Id'] ?>" style="color: #5a7a99; text-decoration: none; font-size: 14px; display: flex; align-items: center; gap: 5px;">
-                                    <i class="fa-solid fa-chevron-right" style="font-size: 10px; color: #ccc;"></i>
+                <?php if (isset($altKats[$ana['Id']])): ?>
+                    <ul style="list-style: none; padding: 0; margin: 0;">
+                        <?php foreach ($altKats[$ana['Id']] as $alt): ?>
+                            <li style="margin-bottom: 10px; border-bottom: 1px dashed #f5f5f5; padding-bottom: 5px;">
+                                <a href="kategori.php?kat=<?= $alt['Id'] ?>" style="text-decoration: none; color: #5a7a99; font-size: 15px; display: flex; align-items: center; gap: 8px;">
+                                    <i class="fa-solid fa-angle-right" style="font-size: 12px; color: #ff6600;"></i> 
                                     <?= htmlspecialchars($alt['Name']) ?>
                                 </a>
                             </li>
                         <?php endforeach; ?>
-                    <?php else: ?>
-                        <li style="color: #bbb; font-size: 13px; font-style: italic;">Bu kategoride henüz alt dal bulunmuyor.</li>
-                    <?php endif; ?>
-                </ul>
+                    </ul>
+                <?php endif; ?>
+
             </div>
         <?php endforeach; ?>
+
     </div>
 </div>
 
 <style>
-.category-card:hover { transform: translateY(-5px); box-shadow: 0 8px 25px rgba(0,0,0,0.1); border-color: #ff6600; }
+/* Hover efektleri için küçük bir CSS dokunuşu */
+div[style*="transition"] { transition: transform 0.2s ease, box-shadow 0.2s ease; }
+div[style*="transition"]:hover { transform: translateY(-5px); box-shadow: 0 8px 25px rgba(0,0,0,0.1) !important; }
+a:hover { color: #ff6600 !important; }
 </style>
 
 <?php require_once 'footer.php'; ?>
